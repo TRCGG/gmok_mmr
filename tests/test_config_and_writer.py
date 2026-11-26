@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
+from sqlalchemy.engine import make_url
 
 from harness import config
 from harness.db_test import config as db_config
@@ -44,7 +45,32 @@ def test_database_url_overrides_individual_db_settings(monkeypatch):
     database_url = "postgresql+psycopg2://runner:secret@prod.example/league"
     monkeypatch.setenv("DATABASE_URL", database_url)
 
-    assert db_config.get_db_url() == database_url
+    url = make_url(db_config.get_db_url())
+    assert url.set(query={}) == make_url(database_url)
+    assert url.query["options"] == "-c timezone=UTC"
+
+
+def test_db_url_forces_utc_session_for_individual_settings(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    for name, value in {"DB_USER": "runner", "DB_PASSWORD": "p@ss:word", "DB_HOST": "db",
+                        "DB_PORT": "5432", "DB_NAME": "league"}.items():
+        monkeypatch.setenv(name, value)
+
+    url = make_url(db_config.get_db_url())
+    assert url.password == "p@ss:word"
+    assert url.query["options"] == "-c timezone=UTC"
+
+
+def test_utc_session_option_keeps_other_options_and_explicit_timezone():
+    kept = make_url(db_config.with_utc_session(
+        "postgresql://u:p@h/d?options=-c%20statement_timeout%3D0&sslmode=require"
+    ))
+    assert kept.query["options"] == "-c statement_timeout=0 -c timezone=UTC"
+    assert kept.query["sslmode"] == "require"
+
+    explicit = "postgresql://u:p@h/d?options=-c%20timezone%3DAsia/Seoul"
+    assert db_config.with_utc_session(explicit) == explicit  # 시작 시 SHOW TimeZone이 막는다
+    assert db_config.with_utc_session("sqlite:///x.db") == "sqlite:///x.db"
 
 
 def test_config_rejects_unsafe_table_names(monkeypatch):
@@ -87,3 +113,16 @@ def test_writer_stamp_rounds_floats_inside_json_columns_like_fixed_columns():
     }
     # 원본 계산 결과는 반올림하지 않는다.
     assert report["TOP"]["dpm"] == 556.8333333333334
+
+
+@pytest.mark.parametrize("value, expected", [(0.025, 0.02), (6.905, 6.9), (152.755, 152.76)])
+def test_json_floats_use_pandas_rounding_like_fixed_columns(value, expected):
+    # Python round(x, 2)는 0.025 → 0.03, 6.905 → 6.91, 152.755 → 152.75로 pandas 방식과 갈린다.
+    out = _stamp(pd.DataFrame({
+        "fixed": [value],
+        "position_report": [{"TOP": {"m": value, "nested": [value]}}],
+    }))
+
+    assert out["fixed"].item() == expected
+    assert out["position_report"].item() == {"TOP": {"m": expected, "nested": [expected]}}
+    assert isinstance(out["position_report"].item()["TOP"]["m"], float)

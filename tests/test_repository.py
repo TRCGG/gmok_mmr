@@ -126,3 +126,52 @@ def test_raw_match_sql_reads_only_regular_custom_games():
 
     # 일반내전(game_type 1)만 1회 계산 대상이다. 스크림·대회는 제외한다.
     assert "\"pg.game_type = '1'\"" in repository_source
+
+
+def test_raw_match_loader_filters_by_cutoff(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    import pandas as pd
+
+    captured = {}
+
+    class _Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    class _Engine:
+        def connect(self):
+            return _Conn()
+
+    def fake_read_sql(query, conn, params):
+        captured.update(sql=str(query), params=params)
+        return pd.DataFrame()
+
+    monkeypatch.setattr(repository, "create_engine", lambda url: _Engine())
+    monkeypatch.setattr(repository, "get_db_url", lambda: "fake://")
+    monkeypatch.setattr(repository.pd, "read_sql", fake_read_sql)
+    cutoff = datetime(2026, 12, 1, 6, tzinfo=timezone(timedelta(hours=9)))
+
+    repository.load_match_dataframe_from_db(guild_id="g", cutoff=cutoff)
+
+    assert "pg.played_date <= :cutoff" in captured["sql"]
+    assert captured["params"] == {"guild_id": "g", "cutoff": cutoff}
+
+    repository.load_match_dataframe_from_db()
+    assert "played_date <=" not in captured["sql"]
+    assert captured["params"] == {}
+
+
+def test_raw_match_loader_rejects_naive_cutoff(monkeypatch):
+    from datetime import datetime
+
+    import pytest
+
+    monkeypatch.setattr(repository, "create_engine", lambda url: None)
+    monkeypatch.setattr(repository, "get_db_url", lambda: "fake://")
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        repository.load_match_dataframe_from_db(cutoff=datetime(2026, 12, 1, 6))

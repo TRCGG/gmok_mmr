@@ -6,7 +6,17 @@ full MMR per season with the stored baseline, and saves the results.
 Usage::
 
     python scripts/calculate_baseline.py --season 2026 --baseline-version 20261117
-    python scripts/run_mmr_once.py
+    MMR_CUTOFF=2026-12-01T06:00:00+09:00 python scripts/run_mmr_once.py
+
+Only matches with ``played_date <= MMR_CUTOFF`` (C) are calculated. C must be exactly
+06:00 KST, and the run must start after that day's 08:00 KST delete deadline
+(08:10 or later is recommended). Replays can be deleted until then, and MMR has no
+rewind, so a later-deleted match would otherwise stay in the results forever. When the
+run finishes, hand C to the backend: its batch continues from ``--seed=C``.
+
+The DB session time zone is forced to UTC (``played_at`` is a timestamp without time
+zone that the backend reads as UTC wall-clock time). The run stops if
+``SHOW TimeZone`` is not UTC.
 
 Seasons come from each match's ``custom_match.season``. Every season is
 calculated independently from the initial MMR. Baselines are not calculated here:
@@ -17,6 +27,10 @@ made by ``scripts/calculate_baseline.py`` (``metadata.scope = all_guilds``) are 
 Existing results in the target guilds/seasons are replaced. Because the backend
 owns results after service start, the batch stops when target results already exist
 unless ``MMR_ALLOW_RECALCULATE=1`` is set.
+
+Required .env value::
+
+    MMR_CUTOFF=2026-12-01T06:00:00+09:00
 
 Optional .env values::
 
@@ -54,6 +68,7 @@ from mmr.gold.baseline import validate_baseline_payload
 from mmr.gold.report import attach_position_report, build_user_position_report
 from mmr.serving.service import NoValidMatchesError, calculate_full_mmr
 from harness.config import get_output_dir
+from harness.cutoff import assert_cutoff_ready, assert_rows_within_cutoff, parse_cutoff
 from harness.data_writer import save_mmr_results
 from harness.db_test.config import (
     get_db_url,
@@ -75,10 +90,14 @@ def main() -> None:
     season_filter = os.environ.get("MMR_SEASON", "").strip() or None
     guild_id = os.environ.get("MMR_GUILD_ID", "").strip() or None
     scope_name = guild_id or "all"
-    print(f"Loading raw MMR rows for guild_id={guild_id!r} ...")
-    raw_df = load_match_dataframe_from_db(guild_id=guild_id)
+    cutoff = _resolve_cutoff()
+    _assert_session_timezone_utc()
+    print(f"Loading raw MMR rows for guild_id={guild_id!r}, played_date <= {cutoff.isoformat()} ...")
+    raw_df = load_match_dataframe_from_db(guild_id=guild_id, cutoff=cutoff)
     if raw_df.empty:
         raise SystemExit("No eligible player-game rows were found for MMR_GUILD_ID.")
+    max_played_at = assert_rows_within_cutoff(raw_df["played_at"], cutoff)
+    print(f"Loaded rows up to played_at={max_played_at.isoformat()} (C={cutoff.isoformat()}).")
     raw_df = raw_df.assign(season=normalize_season(raw_df))
     seasons = _target_seasons(raw_df, season_filter)
     raw_df = raw_df[raw_df["season"].isin(seasons)]
@@ -123,12 +142,46 @@ def main() -> None:
         season_runs=season_runs,
         calculation_id=calculation_id,
         guild_id=guild_id,
+        cutoff=cutoff,
     )
+    # 5v5 검증으로 빠진 경기가 있어도 저장 결과가 C를 넘지 않는지 한 번 더 확인한다.
+    report["max_played_at"] = assert_rows_within_cutoff(match_results["played_at"], cutoff).isoformat()
     save_mmr_results(match_results, user_summary, sink="db", replace_scopes=replace_scopes)
     report["saved_to_db"] = True
     output_path = _write_report(report, calculation_id)
     print(f"Report: {output_path}")
     print("APPLIED: MMR results were written to the configured result tables.")
+    print(f"CUTOFF C={cutoff.isoformat()}  -> hand to backend: --seed={cutoff.isoformat()}")
+
+
+def _resolve_cutoff():
+    """MMR_CUTOFF(C)를 읽어 06:00 KST 정각이고 삭제 마감이 지났는지 확인한다."""
+    try:
+        cutoff = parse_cutoff(os.environ.get("MMR_CUTOFF", ""))
+        warning = assert_cutoff_ready(cutoff)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    print(f"CUTOFF C={cutoff.isoformat()} (delete deadline passed).")
+    if warning:
+        print(warning)
+    return cutoff
+
+
+def _assert_session_timezone_utc() -> None:
+    """DB 세션 시간대가 UTC인지 확인한다.
+
+    ``played_at``은 타임존 없는 컬럼이고 백엔드는 UTC 벽시계 시각으로 읽고 쓴다.
+    세션이 UTC가 아니면 tz-aware 값이 세션 시간대로 변환돼 저장된다.
+    """
+    engine = create_engine(get_db_url())
+    with engine.connect() as conn:
+        session_tz = conn.exec_driver_sql("SHOW TimeZone").scalar_one()
+    if str(session_tz).upper() not in {"UTC", "ETC/UTC"}:
+        raise SystemExit(
+            f"DB session TimeZone is {session_tz!r}, not UTC. Remove the timezone option "
+            "from DATABASE_URL or set options=-c timezone=UTC."
+        )
+    print(f"DB session TimeZone={session_tz}.")
 
 
 def _target_seasons(raw_df, season_filter: str | None) -> list[str]:
@@ -292,10 +345,12 @@ def _build_report(
     season_runs: list[dict[str, Any]],
     calculation_id: str,
     guild_id: str | None,
+    cutoff,
 ) -> dict[str, Any]:
     return {
         "calculation_id": calculation_id,
         "guild_id": guild_id,
+        "cutoff": cutoff.isoformat(),
         "seasons": [run["season"] for run in season_runs],
         "metadata": {
             "seasons": {
