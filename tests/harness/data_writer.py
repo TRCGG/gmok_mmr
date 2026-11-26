@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import numpy as np
 import pandas as pd
 
 from .config import (
@@ -55,13 +56,18 @@ def _stamp(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def round_nested_floats(value):
-    """dict·list 안의 실수를 결과 고정 컬럼과 같은 소수 둘째 자리로 반올림한다."""
+    """dict·list 안의 실수를 결과 고정 컬럼과 같은 방식으로 소수 둘째 자리 반올림한다.
+
+    고정 컬럼(``DataFrame.round(2)``)과 같은 pandas 방식(×100 → 짝수 쪽 반올림 → ÷100)이다.
+    Python ``round(x, 2)``는 십진 값 기준이라 드물게 0.01 갈린다(0.025 → 0.03, pandas 0.02).
+    백엔드도 같은 규칙으로 저장한다.
+    """
     if isinstance(value, dict):
         return {key: round_nested_floats(item) for key, item in value.items()}
     if isinstance(value, list):
         return [round_nested_floats(item) for item in value]
     if isinstance(value, float):
-        return round(value, 2)
+        return float(np.round(value, 2))
     return value
 
 

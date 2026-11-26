@@ -114,3 +114,15 @@ def test_writer_stamp_rounds_floats_inside_json_columns_like_fixed_columns():
     # 원본 계산 결과는 반올림하지 않는다.
     assert report["TOP"]["dpm"] == 556.8333333333334
 
+
+@pytest.mark.parametrize("value, expected", [(0.025, 0.02), (6.905, 6.9), (152.755, 152.76)])
+def test_json_floats_use_pandas_rounding_like_fixed_columns(value, expected):
+    # Python round(x, 2)는 0.025 → 0.03, 6.905 → 6.91, 152.755 → 152.75로 pandas 방식과 갈린다.
+    out = _stamp(pd.DataFrame({
+        "fixed": [value],
+        "position_report": [{"TOP": {"m": value, "nested": [value]}}],
+    }))
+
+    assert out["fixed"].item() == expected
+    assert out["position_report"].item() == {"TOP": {"m": expected, "nested": [expected]}}
+    assert isinstance(out["position_report"].item()["TOP"]["m"], float)
