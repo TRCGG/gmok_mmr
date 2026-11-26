@@ -465,11 +465,12 @@ def _apply_mmr_game(
 
         row_copy = row.copy()
         row_copy["pre_game_pos_mmr"] = int(current_mmr)
-        row_copy["expected_score"] = round(expected, 4)
-        row_copy["actual_score"] = round(actual, 4)
-        row_copy["relative_factor"] = round(relative_factor, 4)
-        row_copy["personal_factor"] = round(personal_factor, 4)
-        row_copy["final_factor"] = round(final_factor, 4)
+        # factor는 반올림하지 않는다. 저장 시 소수 둘째 자리 반올림 1회만 적용한다(백엔드와 동일).
+        row_copy["expected_score"] = expected
+        row_copy["actual_score"] = actual
+        row_copy["relative_factor"] = relative_factor
+        row_copy["personal_factor"] = personal_factor
+        row_copy["final_factor"] = final_factor
         row_copy["mmr_change"] = int(delta)
         row_copy["pos_cumulative_mmr"] = int(new_mmr)
 
