@@ -6,6 +6,8 @@ SQL 문과 DB read/write 책임을 관리한다.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pandas as pd
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -22,11 +24,16 @@ from .config import (
 JSONB_RESULT_COLUMNS = ("position_report",)
 
 
-def load_match_dataframe_from_db(guild_id: str | None = None) -> pd.DataFrame:
+def load_match_dataframe_from_db(
+    guild_id: str | None = None,
+    cutoff: datetime | None = None,
+) -> pd.DataFrame:
     """PostgreSQL에서 원천 player-game 레코드를 읽는다.
 
     Args:
         guild_id: 지정 시 해당 guild의 경기만 읽는다. None이면 전체.
+        cutoff: 지정 시 ``played_date <= cutoff``인 경기만 읽는다(전체 계산 컷오프 C).
+            tz-aware 값이어야 한다. 규칙은 ``harness.cutoff`` 참고.
 
     NOTE: ``is_deleted = false``, ``is_mmr_eligible = true``, 일반내전(``game_type = '1'``)
     행만 읽는다. 서비스 시작 뒤 백엔드 배치도 일반내전만 계산하므로 기준을 맞춘다.
@@ -39,8 +46,15 @@ def load_match_dataframe_from_db(guild_id: str | None = None) -> pd.DataFrame:
     engine = create_engine(get_db_url())
     player_game_table = get_player_game_table()
     conditions = ["pg.is_deleted = false", "pg.is_mmr_eligible = true", "pg.game_type = '1'"]
+    params: dict[str, object] = {}
     if guild_id is not None:
         conditions.append("pg.guild_id = :guild_id")
+        params["guild_id"] = guild_id
+    if cutoff is not None:
+        if cutoff.tzinfo is None:
+            raise ValueError("cutoff must be timezone-aware.")
+        conditions.append("pg.played_date <= :cutoff")
+        params["cutoff"] = cutoff
     where_clause = "WHERE " + " AND ".join(conditions)
 
     query = text(
@@ -114,7 +128,6 @@ def load_match_dataframe_from_db(guild_id: str | None = None) -> pd.DataFrame:
         """
     )
 
-    params = {"guild_id": guild_id} if guild_id is not None else {}
     with engine.connect() as conn:
         return pd.read_sql(query, conn, params=params)
 

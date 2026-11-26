@@ -78,10 +78,29 @@ python scripts/calculate_baseline.py --season 2026 --baseline-version 20261117
 서비스 시작 뒤에는 다시 실행하지 않습니다.
 
 ```bash
-MMR_ALLOW_RECALCULATE=1 python scripts/run_mmr_once.py
+MMR_CUTOFF=2026-12-01T06:00:00+09:00 MMR_ALLOW_RECALCULATE=1 python scripts/run_mmr_once.py
 ```
 
 `MMR_SEASON`, `MMR_GUILD_ID`로 범위를 좁힐 수 있지만 운영 계산은 전체 범위로 실행합니다.
+
+**컷오프 C (`MMR_CUTOFF`, 필수)** — `played_date <= C`인 경기만 계산합니다. MMR은 되감기가 없고
+리플은 업로드 후 처음 오는 06:00 KST + 2시간(08:00)까지 지울 수 있어서, 아직 지울 수 있는 경기를
+넣으면 나중에 지워져도 결과에 영구히 남기 때문입니다.
+
+- C는 06:00 KST 정각이어야 합니다(오프셋 필수, 예: `2026-12-01T06:00:00+09:00`).
+- 그날 08:00 KST(삭제 마감) 전에는 실행을 거부하고, 08:10 전이면 경고합니다.
+- 로드한 행과 저장할 결과 행이 모두 C 이하인지 다시 확인합니다.
+- 실행 로그와 리포트 JSON(`cutoff`, `max_played_at`)에 C를 남깁니다. 끝나면 C를 백엔드에 전달하고,
+  백엔드 배치가 `--seed=C`로 C 이후 경기를 이어서 계산합니다.
+- 다시 돌려야 할 때(예: 시즌 말 재계산)도 같은 규칙을 따릅니다. 백엔드 배치를 먼저 멈추고
+  (`MMR_BATCH_ENABLED=0`) 새 C로 자른 뒤, 백엔드가 seed를 새 C로 맞춥니다.
+
+**세션 시간대 UTC** — `played_at`은 타임존 없는 컬럼이고 백엔드는 UTC 벽시계 시각으로 읽고 씁니다.
+PostgreSQL 접속 URL에는 `options=-c timezone=UTC`를 자동으로 붙이고, 시작할 때 `SHOW TimeZone`이
+UTC가 아니면 중단합니다. `DATABASE_URL`에 다른 timezone을 지정했다면 지워야 합니다.
+
+**summary 판수** — 경기가 없는 포지션은 `{pos}_mmr`·`{pos}_winrate`가 NULL, `{pos}_games`는 0입니다.
+
 
 ### 확인용
 

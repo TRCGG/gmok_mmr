@@ -213,12 +213,19 @@ def batch(monkeypatch, tmp_path):
         ignore_index=True,
     ).assign(mmr_player_account="stale-main-account")
     saved = {}
-    state = {"existing": 0, "baseline": baseline}
+    state = {"existing": 0, "baseline": baseline, "raw": raw}
 
     for name in ("MMR_SEASON", "MMR_GUILD_ID", "MMR_CALCULATION_ID", "MMR_ALLOW_RECALCULATE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("MMR_OUTPUT_FILE", str(tmp_path / "report.json"))
-    monkeypatch.setattr(run_mmr_once, "load_match_dataframe_from_db", lambda guild_id: raw.copy())
+    monkeypatch.setenv("MMR_CUTOFF", "2026-11-01T06:00:00+09:00")
+
+    def fake_load(guild_id, cutoff):
+        state["loaded_cutoff"] = cutoff
+        return state["raw"].copy()
+
+    monkeypatch.setattr(run_mmr_once, "load_match_dataframe_from_db", fake_load)
+    monkeypatch.setattr(run_mmr_once, "_assert_session_timezone_utc", lambda: None)
     monkeypatch.setattr(run_mmr_once, "_assert_result_tables_ready", lambda: None)
     monkeypatch.setattr(run_mmr_once, "_assert_baseline_table_ready", lambda: None)
     monkeypatch.setattr(run_mmr_once, "count_existing_results", lambda scopes: state["existing"])
@@ -269,3 +276,74 @@ def test_main_rejects_baseline_made_by_old_path(batch):
     with pytest.raises(SystemExit, match="old path"):
         run_mmr_once.main()
     assert not batch["saved"]
+
+
+# ----------------------------------------------------------------------------
+# 컷오프 C: played_date <= C 경기만 계산하고, C를 리포트·로그에 남긴다
+# ----------------------------------------------------------------------------
+
+def test_main_loads_only_up_to_cutoff_and_records_it(batch, capsys):
+    run_mmr_once.main()
+
+    loaded = batch["state"]["loaded_cutoff"]
+    assert loaded.isoformat() == "2026-11-01T06:00:00+09:00"
+    report = json.loads(batch["report"].read_text(encoding="utf-8"))
+    assert report["cutoff"] == "2026-11-01T06:00:00+09:00"
+    assert pd.Timestamp(report["max_played_at"]) <= pd.Timestamp(report["cutoff"])
+    assert "--seed=2026-11-01T06:00:00+09:00" in capsys.readouterr().out
+
+
+def test_main_requires_cutoff(batch, monkeypatch):
+    monkeypatch.delenv("MMR_CUTOFF")
+
+    with pytest.raises(SystemExit, match="MMR_CUTOFF is required"):
+        run_mmr_once.main()
+    assert not batch["saved"]
+
+
+def test_main_rejects_cutoff_that_is_not_0600_kst(batch, monkeypatch):
+    monkeypatch.setenv("MMR_CUTOFF", "2026-11-01T08:00:00+09:00")
+
+    with pytest.raises(SystemExit, match="exactly 06:00 KST"):
+        run_mmr_once.main()
+    assert not batch["saved"]
+
+
+def test_main_stops_when_loaded_rows_go_past_cutoff(batch):
+    raw = batch["state"]["raw"]
+    raw.loc[raw.index[:10], "played_at"] = pd.Timestamp("2026-11-01 00:00:00")  # 09:00 KST > C
+
+    with pytest.raises(RuntimeError, match="go past MMR_CUTOFF"):
+        run_mmr_once.main()
+    assert not batch["saved"]
+
+
+@pytest.mark.parametrize("session_tz, ok", [("UTC", True), ("Etc/UTC", True), ("Asia/Seoul", False)])
+def test_session_timezone_must_be_utc(monkeypatch, session_tz, ok):
+    class _Result:
+        def scalar_one(self):
+            return session_tz
+
+    class _Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def exec_driver_sql(self, sql):
+            assert sql == "SHOW TimeZone"
+            return _Result()
+
+    class _Engine:
+        def connect(self):
+            return _Conn()
+
+    monkeypatch.setattr(run_mmr_once, "create_engine", lambda url: _Engine())
+    monkeypatch.setattr(run_mmr_once, "get_db_url", lambda: "fake://")
+
+    if ok:
+        run_mmr_once._assert_session_timezone_utc()
+    else:
+        with pytest.raises(SystemExit, match="not UTC"):
+            run_mmr_once._assert_session_timezone_utc()

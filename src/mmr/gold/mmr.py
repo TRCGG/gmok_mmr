@@ -380,6 +380,8 @@ def make_summary_df_wide(
             summary_df[f"{pos}_winrate"] = np.nan
         if f"{pos}_games" not in summary_df.columns:
             summary_df[f"{pos}_games"] = 0
+        # 그 포지션 경기가 없으면 {pos}_mmr·{pos}_winrate는 NULL, {pos}_games는 0 (백엔드와 동일).
+        summary_df[f"{pos}_games"] = summary_df[f"{pos}_games"].fillna(0).astype(int)
 
     ordered_cols = [*player_keys, "total_mmr", "total_games", "overall_winrate"]
     for pos in positions:

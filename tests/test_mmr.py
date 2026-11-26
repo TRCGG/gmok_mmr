@@ -169,6 +169,21 @@ def test_make_summary_df_wide_contains_position_columns():
     assert np.isclose(summary.loc[summary["player_code"] == "top_winner", "overall_winrate"].item(), 100)
 
 
+def test_summary_games_is_zero_for_positions_without_games():
+    # 계약: 그 포지션 경기가 없으면 {pos}_mmr·{pos}_winrate는 NULL, {pos}_games는 0.
+    summary = make_summary_df_wide(update_mmr_elo(_valid_mmr_input())[0])
+
+    row = summary[summary["player_code"].eq("top_winner")].iloc[0]
+    assert row["TOP_games"] == 1
+    for pos in ("JUG", "MID", "ADC", "SUP"):
+        assert row[f"{pos}_games"] == 0
+        assert pd.isna(row[f"{pos}_mmr"])
+        assert pd.isna(row[f"{pos}_winrate"])
+    for pos in POSITIONS:
+        assert summary[f"{pos}_games"].notna().all()
+        assert pd.api.types.is_integer_dtype(summary[f"{pos}_games"])
+
+
 def test_same_player_starts_at_initial_mmr_in_another_guild():
     first = _valid_mmr_input()
     second = first.copy()
