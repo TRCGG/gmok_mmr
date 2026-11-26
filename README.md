@@ -107,3 +107,4 @@ python -m pytest -q
 - 부캐를 본캐에 합치지 않고 계정별로 계산
 - Game Impact 정규화 기준(가중치·분위수·min/max)을 baseline에 저장해 한 경기 계산에도 같은 기준 적용
 - 정수 MMR은 .5에서 0에서 먼 쪽으로 반올림
+- factor 5개(expected/actual/relative/personal/final)는 계산 단계에서 반올림하지 않고, 저장할 때 소수 둘째 자리(pandas 방식)에서 한 번만 반올림 (백엔드와 동일)

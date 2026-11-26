@@ -289,3 +289,69 @@ def test_negative_delta_tie_rounds_away_from_zero():
     assert losers["final_factor"].eq(1.5).all()
     assert losers["mmr_change"].eq(-23).all()  # Python round(-22.5)는 -22
     assert out[out["game_result"].eq(1)]["mmr_change"].eq(20).all()
+
+
+# ---------------------------------------------------------------------------
+# factor 반올림: 계산 단계에서는 반올림하지 않고, 저장 시 둘째 자리 1회만
+# ---------------------------------------------------------------------------
+
+def test_factors_are_not_rounded_and_stored_with_single_rounding():
+    # actual = 0.134951이면 넷째 자리 반올림을 먼저 하면 0.135 → 저장 시 0.14가 되고,
+    # 한 번만 반올림하면 0.13이다(백엔드와 동일해야 하는 값).
+    from harness.data_writer import _stamp
+
+    positions = ("TOP", "JUG", "MID", "ADC", "SUP")
+    rows = []
+    for position in positions:
+        for result in (1, 0):
+            impact = 50.0
+            if position == "TOP":
+                impact = 13.4951 if result else 86.5049
+            rows.append({
+                "played_at": pd.Timestamp("2026-01-01"),
+                "replay_code": "r",
+                "guild_id": "g",
+                "player_code": f"{position}-{result}",
+                "position": position,
+                "game_result": result,
+                "game_impact_vs_opponent": impact,
+                "game_n_person_contribution": 1.0,
+            })
+    baseline = MMRBaselineStats(
+        f1_mean=1.0,
+        f2_mean=50.0,
+        f1_position_mean={pos: 1.0 for pos in positions},
+        f2_position_mean={pos: 50.0 for pos in positions},
+    )
+    df = pd.DataFrame(rows)
+
+    out = update_single_match_mmr(df, state=MMRRuntimeState(), baseline=baseline)
+    top_winner = out[out["player_code"].eq("TOP-1")].iloc[0]
+    source = df[df["player_code"].eq("TOP-1")].iloc[0]
+
+    expected = expected_performance(1300, 1300)
+    actual = 13.4951 / 100
+    relative_factor = actual / expected
+    personal_factor = calculate_personal_factor(
+        source,
+        1.0,
+        50.0,
+        f1_position_mean=baseline.f1_position_mean,
+        f2_position_mean=baseline.f2_position_mean,
+    )
+    final_factor = personal_factor * (relative_factor ** DEFAULT_MMR_SETTINGS.gamma)
+    raw = {
+        "expected_score": expected,
+        "actual_score": actual,
+        "relative_factor": relative_factor,
+        "personal_factor": personal_factor,
+        "final_factor": final_factor,
+    }
+    for column, value in raw.items():
+        assert top_winner[column] == value, column
+
+    stored = _stamp(out.reset_index(drop=True))
+    stored_top = stored[stored["player_code"].eq("TOP-1")].iloc[0]
+    for column, value in raw.items():
+        assert stored_top[column] == pd.Series([value]).round(2).item(), column
+    assert stored_top["actual_score"] == 0.13  # 이중 반올림이면 0.14
