@@ -9,8 +9,8 @@ Usage::
     MMR_CUTOFF=2026-12-01T06:00:00+09:00 python scripts/run_mmr_once.py
 
 Only matches with ``played_date <= MMR_CUTOFF`` (C) are calculated. C must be exactly
-06:00 KST, and the run must start after that day's 08:00 KST delete deadline
-(08:10 or later is recommended). Replays can be deleted until then, and MMR has no
+06:00 KST, and the run must start after that day's 10:00 KST delete deadline
+(10:10 or later is recommended). Replays can be deleted until then, and MMR has no
 rewind, so a later-deleted match would otherwise stay in the results forever. When the
 run finishes, hand C to the backend: its batch continues from ``--seed=C``.
 

@@ -1,12 +1,12 @@
 """전체 계산 컷오프(C) 규칙.
 
-MMR은 되감기가 없다. 리플은 업로드 후 처음 오는 06:00 KST + 2시간(08:00 KST)까지만
+MMR은 되감기가 없다. 리플은 업로드 후 처음 오는 06:00 KST + 4시간(10:00 KST)까지만
 지울 수 있으므로, 전체 계산은 삭제 마감이 지난 경기까지만(``played_date <= C``) 계산한다.
 C 이후 경기는 백엔드 배치가 ``--seed=C``로 이어받아 계산한다.
 
 규칙:
     - C는 06:00 KST 정각이다(예: ``2026-12-01T06:00:00+09:00``).
-    - 그날 08:00 KST(C + 2시간, 삭제 마감) 이후에 실행한다. 08:10 이후를 권장한다.
+    - 그날 10:00 KST(C + 4시간, 삭제 마감) 이후에 실행한다. 10:10 이후를 권장한다.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import pandas as pd
 
 KST = timezone(timedelta(hours=9), "KST")
 CUTOFF_TIME_KST = time(6, 0)
-DELETE_GRACE = timedelta(hours=2)
+DELETE_GRACE = timedelta(hours=4)
 RECOMMENDED_MARGIN = timedelta(minutes=10)
 
 
@@ -45,12 +45,12 @@ def parse_cutoff(value: str) -> datetime:
 
 
 def delete_deadline(cutoff: datetime) -> datetime:
-    """C까지 올라온 경기의 삭제 마감(그날 08:00 KST)."""
+    """C까지 올라온 경기의 삭제 마감(그날 10:00 KST)."""
     return cutoff + DELETE_GRACE
 
 
 def assert_cutoff_ready(cutoff: datetime, now: datetime | None = None) -> str | None:
-    """삭제 마감이 지났는지 확인한다. 권장 여유(08:10) 전이면 경고 문구를 돌려준다."""
+    """삭제 마감이 지났는지 확인한다. 권장 여유(10:10) 전이면 경고 문구를 돌려준다."""
     now = now or datetime.now(UTC)
     deadline = delete_deadline(cutoff)
     if now < deadline:

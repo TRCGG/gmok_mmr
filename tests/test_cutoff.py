@@ -44,16 +44,16 @@ def test_cutoff_must_wait_for_delete_deadline():
     cutoff = parse_cutoff(C)
 
     with pytest.raises(ValueError, match="can still be deleted"):
-        assert_cutoff_ready(cutoff, now=_utc("2026-12-01T07:59:59+09:00"))
-    assert "WARNING" in assert_cutoff_ready(cutoff, now=_utc("2026-12-01T08:00:00+09:00"))
-    assert assert_cutoff_ready(cutoff, now=_utc("2026-12-01T08:10:00+09:00")) is None
+        assert_cutoff_ready(cutoff, now=_utc("2026-12-01T09:59:59+09:00"))
+    assert "WARNING" in assert_cutoff_ready(cutoff, now=_utc("2026-12-01T10:00:00+09:00"))
+    assert assert_cutoff_ready(cutoff, now=_utc("2026-12-01T10:10:00+09:00")) is None
 
 
-def test_latest_usable_cutoff_is_today_only_after_0810_kst():
-    assert latest_usable_cutoff(_utc("2026-12-01T08:09:59+09:00")).isoformat() == (
+def test_latest_usable_cutoff_is_today_only_after_1010_kst():
+    assert latest_usable_cutoff(_utc("2026-12-01T10:09:59+09:00")).isoformat() == (
         "2026-11-30T06:00:00+09:00"
     )
-    assert latest_usable_cutoff(_utc("2026-12-01T08:10:00+09:00")).isoformat() == C
+    assert latest_usable_cutoff(_utc("2026-12-01T10:10:00+09:00")).isoformat() == C
 
 
 def test_rows_within_cutoff_treat_naive_played_at_as_utc():
